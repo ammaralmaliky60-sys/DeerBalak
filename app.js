@@ -19,6 +19,7 @@
     let state = { budget: 0, items: [], history: [] };
     let database = null;
     let busy = false;
+    let flashTimer;
 
     function latinDigits(value) {
       return String(value)
@@ -168,7 +169,10 @@
     }
 
     function flash(message) {
-      byId("flash").textContent = message;
+      const notice = byId("flash");
+      clearTimeout(flashTimer);
+      notice.textContent = message;
+      flashTimer = setTimeout(() => { notice.textContent = ""; }, 4500);
     }
 
     async function commit(next, { warn = true } = {}) {
@@ -194,21 +198,24 @@
     function renderBudget() {
       const spent = spentTotal();
       const remaining = state.budget - spent;
+      const ratio = state.budget ? spent / state.budget : 0;
+      const percent = Math.round(ratio * 100);
 
-      byId("total-budget").textContent = money(state.budget);
-      byId("total-spent").textContent = money(spent);
-      byId("remaining").textContent = money(remaining);
+      byId("total-budget").textContent = numberFormat.format(state.budget);
+      byId("total-spent").textContent = numberFormat.format(spent);
+      const amount = byId("remaining");
+      amount.textContent = numberFormat.format(remaining);
+      amount.classList.toggle("long-amount", amount.textContent.length > 9);
+      byId("budget-percent").textContent = `${numberFormat.format(percent)}%`;
 
-      byId("budget-progress").style.width =
-        `${state.budget ? Math.min(100, spent / state.budget * 100) : 0}%`;
+      byId("budget-progress").style.width = `${Math.min(100, ratio * 100)}%`;
 
       const over = state.budget > 0 && spent > state.budget;
 
       document.body.classList.toggle("over-budget", over);
-      const ratio = state.budget ? spent / state.budget : 0;
       document.body.classList.toggle("near-budget", !over && ratio >= 0.8);
       const progress = document.querySelector('[role="progressbar"]');
-      progress.setAttribute("aria-valuenow", String(Math.round(Math.min(100, ratio * 100))));
+      progress.setAttribute("aria-valuenow", String(Math.min(100, percent)));
       progress.setAttribute("aria-valuetext", `المصروف ${money(spent)} من ${money(state.budget)}`);
 
       byId("budget-status").textContent =
@@ -233,24 +240,32 @@
         const li = document.createElement("li");
         li.className = "item-card";
 
+        const copy = document.createElement("div");
+        copy.className = "item-copy";
         const name = document.createElement("strong");
+        name.dir = "auto";
         name.textContent = item.name;
 
         const meta = document.createElement("p");
         meta.textContent =
           `${money(item.price)} × ` +
-          `${quantityFormat.format(item.quantityMilli / 1000)} = ` +
-          money(lineTotal(item));
+          quantityFormat.format(item.quantityMilli / 1000);
+
+        const total = document.createElement("bdi");
+        total.className = "item-total";
+        total.textContent = money(lineTotal(item));
+        copy.append(name, meta, total);
 
         const actions = document.createElement("div");
         actions.className = "item-actions";
 
-        actions.append(
-          button("تعديل", "", () => editItem(item.id)),
-          button("حذف", "btn-danger", () => deleteItem(item.id))
-        );
+        const edit = button("تعديل", "btn-secondary", () => editItem(item.id));
+        edit.setAttribute("aria-label", `تعديل ${item.name}`);
+        const remove = button("حذف", "btn-danger", () => deleteItem(item.id));
+        remove.setAttribute("aria-label", `حذف ${item.name}`);
+        actions.append(edit, remove);
 
-        li.append(name, meta, actions);
+        li.append(copy, actions);
         list.append(li);
       }
     }
@@ -559,6 +574,20 @@
     });
 
     async function start() {
+      const links = document.querySelectorAll(".section-nav a, .backup-link");
+      function updateNavigation() {
+        const section = location.hash || "#round";
+        for (const link of links) {
+          if (link.hash === section) {
+            link.setAttribute("aria-current", "location");
+          } else {
+            link.removeAttribute("aria-current");
+          }
+        }
+      }
+      window.addEventListener("hashchange", updateNavigation);
+      updateNavigation();
+
       const controls = [
         byId("budget-form").querySelector("button"),
         byId("item-form").querySelector("button"),
@@ -586,7 +615,6 @@
         controls.forEach(c => c.disabled = false);
         byId("finish-round").disabled = state.items.length === 0;
 
-        flash("التطبيق جاهز، وبياناتك محفوظة محلياً");
       } catch (error) {
         console.error(error);
 
