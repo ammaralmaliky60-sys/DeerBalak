@@ -3,6 +3,9 @@
 
     const DB_NAME = "DeerBalakDB";
     const DB_STORE = "records";
+    const MAX_ITEMS = 250;
+    const MAX_UNIT_PRICE = 1_000_000_000;
+    const MAX_QUANTITY = 1_000;
     const byId = id => document.getElementById(id);
 
     const numberFormat = new Intl.NumberFormat("en-US", {
@@ -139,7 +142,7 @@
       }
 
       if (!Number.isSafeInteger(unitPrice) ||
-          unitPrice < 0 || unitPrice > 1000000000) {
+          unitPrice < 0 || unitPrice > MAX_UNIT_PRICE) {
         throw new Error("أدخل سعراً صحيحاً بالدينار.");
       }
 
@@ -152,7 +155,7 @@
         Number(whole) * 1000 + Number(decimal.padEnd(3, "0"));
 
       if (!Number.isSafeInteger(quantityMilli) ||
-          quantityMilli < 1 || quantityMilli > 1000000) {
+          quantityMilli < 1 || quantityMilli > MAX_QUANTITY * 1000) {
         throw new Error("الكمية يجب أن تكون بين 0.001 و1000.");
       }
 
@@ -195,27 +198,37 @@
       }
     }
 
+    function formatBudgetPercent(percent) {
+      const rounded = Math.round(percent);
+      if (rounded === 0 && percent > 0) return "أقل من 1%";
+      if ((rounded === 80 || rounded === 100) && percent < rounded) {
+        return `أقل من ${rounded}%`;
+      }
+      if (rounded === 100 && percent > 100) return "أكثر من 100%";
+      return `${numberFormat.format(rounded)}%`;
+    }
+
     function renderBudget() {
       const spent = spentTotal();
       const remaining = state.budget - spent;
-      const ratio = state.budget ? spent / state.budget : 0;
-      const percent = Math.round(ratio * 100);
+      const percent = state.budget ? spent * 100 / state.budget : 0;
+      const progressValue = Math.min(100, percent);
 
       byId("total-budget").textContent = numberFormat.format(state.budget);
       byId("total-spent").textContent = numberFormat.format(spent);
       const amount = byId("remaining");
       amount.textContent = numberFormat.format(remaining);
       amount.classList.toggle("long-amount", amount.textContent.length > 9);
-      byId("budget-percent").textContent = `${numberFormat.format(percent)}%`;
+      byId("budget-percent").textContent = formatBudgetPercent(percent);
 
-      byId("budget-progress").style.width = `${Math.min(100, ratio * 100)}%`;
+      byId("budget-progress").style.width = `${progressValue}%`;
 
       const over = state.budget > 0 && spent > state.budget;
 
       document.body.classList.toggle("over-budget", over);
-      document.body.classList.toggle("near-budget", !over && ratio >= 0.8);
+      document.body.classList.toggle("near-budget", !over && percent >= 80);
       const progress = document.querySelector('[role="progressbar"]');
-      progress.setAttribute("aria-valuenow", String(Math.min(100, percent)));
+      progress.setAttribute("aria-valuenow", String(progressValue));
       progress.setAttribute("aria-valuetext", `المصروف ${money(spent)} من ${money(state.budget)}`);
 
       byId("budget-status").textContent =
@@ -223,8 +236,8 @@
           ? "حدّد ميزانيتك للبدء"
           : over
             ? `تجاوزت الميزانية بمقدار ${money(spent - state.budget)}`
-            : ratio >= 1 ? "استهلكت الميزانية كاملة؛ أي إضافة ستتجاوزها."
-            : ratio >= 0.8 ? `اقتربت من حد الميزانية؛ المتبقي ${money(remaining)}`
+            : remaining === 0 ? "استهلكت الميزانية كاملة."
+            : percent >= 80 ? `اقتربت من حد الميزانية؛ المتبقي ${money(remaining)}`
             : "أنت ضمن الميزانية المحددة";
     }
 
@@ -374,7 +387,7 @@
           );
         }
 
-        if (state.items.length >= 250) {
+        if (state.items.length >= MAX_ITEMS) {
           return alert("وصلت إلى الحد الأقصى لمواد الجولة.");
         }
 
@@ -461,9 +474,9 @@
       byId("warning-dialog").close();
     });
 
-    function validMoney(n) {
+    function validMoney(n, maximum = 1_000_000_000_000) {
       return Number.isSafeInteger(n) &&
-        n >= 0 && n <= 1000000000000;
+        n >= 0 && n <= maximum;
     }
 
     function validItem(x) {
@@ -475,10 +488,10 @@
         x.name.length <= 100 &&
         Number.isSafeInteger(x.price) &&
         x.price >= 0 &&
-        x.price <= 1000000000 &&
+        x.price <= MAX_UNIT_PRICE &&
         Number.isSafeInteger(x.quantityMilli) &&
         x.quantityMilli >= 1 &&
-        x.quantityMilli <= 1000000;
+        x.quantityMilli <= MAX_QUANTITY * 1000;
     }
 
     function validateBackup(raw) {
@@ -488,7 +501,7 @@
           !validMoney(x.budget) ||
           !Array.isArray(x.items) ||
           !Array.isArray(x.history) ||
-          x.items.length > 250 ||
+          x.items.length > MAX_ITEMS ||
           !x.items.every(validItem)) {
         throw new Error("ملف النسخة الاحتياطية غير صالح.");
       }
@@ -496,10 +509,10 @@
       for (const round of x.history) {
         if (!round ||
             !validMoney(round.budget) ||
-            !validMoney(round.spent) ||
+            !validMoney(round.spent, MAX_ITEMS * MAX_UNIT_PRICE * MAX_QUANTITY) ||
             typeof round.closedAt !== "string" ||
             !Array.isArray(round.items) ||
-            round.items.length > 250 ||
+            round.items.length > MAX_ITEMS ||
             !round.items.every(validItem)) {
           throw new Error("سجل الجولات في الملف غير صالح.");
         }

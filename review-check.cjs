@@ -23,6 +23,24 @@ assert.equal(input.value, '12,500');
 assert.equal(input.error, '');
 assert.equal(vm.runInContext('validateBackup({budget: 0, items: [], history: Array.from({length: 1001}, () => ({budget: 100, spent: 0, closedAt: "2026-11-14", items: []}))}).history.length', context), 1001);
 assert.equal(vm.runInContext('lineTotal(parseItem("حليب", "2,500", "0.5"))', context), 1250);
+const formatBudgetPercent = vm.runInContext('formatBudgetPercent', context);
+for (const [percent, label] of [
+  [0, '0%'], [0.01, 'أقل من 1%'], [50, '50%'],
+  [79.99, 'أقل من 80%'], [80, '80%'], [99.99, 'أقل من 100%'],
+  [100, '100%'], [100.01, 'أكثر من 100%'], [110, '110%']
+]) {
+  assert.equal(formatBudgetPercent(percent), label);
+}
+
+const validateBackup = vm.runInContext('validateBackup', context);
+const items = ['1', '2'].map(id => ({
+  id, name: 'مادة ' + id, price: 1_000_000_000, quantityMilli: 1_000_000
+}));
+const round = { budget: 10_000, spent: 2_000_000_000_000, closedAt: '2026-11-21', items };
+const backup = { budget: 0, items: [], history: [round] };
+assert.equal(validateBackup(backup).history[0].spent, round.spent);
+assert.throws(() => validateBackup({ ...backup, budget: round.spent }));
+console.log('PASS: spending labels around budget thresholds and restoring rounds above the budget limit.');
 const html = fs.readFileSync('index.html', 'utf8');
 for (const match of source.matchAll(/byId\("([^"\n]+)"\)/g)) assert.ok(html.includes(`id="${match[1]}"`), `Missing element ${match[1]}`);
 console.log('PASS: amounts, invalid input preservation, recovery after correction, 1001-round history, fractional quantities, DOM references.');
