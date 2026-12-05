@@ -90,6 +90,7 @@ button:disabled { cursor: not-allowed; }
   z-index: 5;
   inset: 0.5rem 0.5rem auto auto;
   padding: 0.5rem 1rem;
+  min-height: 44px;
   background: var(--paper);
   border-radius: 0.5rem;
 }
@@ -194,7 +195,7 @@ main { padding-block: 2.25rem calc(3rem + var(--mobile-nav)); }
 .shopping-grid, .records-grid { margin-block-start: var(--gap); }
 
 .shopping-grid { grid-template-areas: "cart entry"; }
-.entry-card { grid-area: entry; }
+.entry-card { grid-area: entry; align-self: start; }
 .cart-card { grid-area: cart; }
 
 .card, .balance-card {
@@ -323,7 +324,7 @@ main { padding-block: 2.25rem calc(3rem + var(--mobile-nav)); }
   height: 0.5rem;
   overflow: hidden;
   border-radius: 1rem;
-  background: #ffffff26;
+  background: #8496ad;
 }
 
 #budget-progress {
@@ -402,7 +403,7 @@ input {
   min-width: 0;
   min-height: 3rem;
   padding: 0.625rem 0.8rem;
-  border: 1px solid var(--line);
+  border: 1px solid #8a8175;
   border-radius: 0.7rem;
   background: var(--surface);
   color: var(--ink);
@@ -618,16 +619,16 @@ dialog::backdrop { background: #0e1622d4; }
 .form-error:empty { display: none; }
 
 #flash {
-  position: fixed;
-  z-index: 3;
-  inset-inline: 1rem;
-  inset-block-end: calc(1rem + var(--mobile-nav));
+  min-height: 1.5rem;
   max-width: 28rem;
   margin-inline: auto;
   pointer-events: none;
   text-align: center;
   font-size: 0.875rem;
 }
+
+.mobile-balance { display: none; }
+#confirm-message { margin-block: 1rem; }
 
 #flash:not(:empty) {
   padding: 0.65rem 1rem;
@@ -638,6 +639,17 @@ dialog::backdrop { background: #0e1622d4; }
 }
 
 @media (max-width: 52rem) {
+  .mobile-balance {
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding: 0.6rem 1rem;
+    background: var(--green);
+    color: #fff;
+    text-align: center;
+    font-weight: 700;
+  }
   :root {
     --gap: 0.875rem;
     --mobile-nav: calc(4.1rem + env(safe-area-inset-bottom));

@@ -1,0 +1,6 @@
+exclude:
+  - README.md
+  - review-check.cjs
+  - browser-check.cjs
+  - package.json
+  - package-lock.json

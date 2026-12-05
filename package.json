@@ -1,0 +1,11 @@
+{
+  "name": "deerbalak",
+  "private": true,
+  "scripts": {
+    "test": "node review-check.cjs",
+    "test:browser": "node browser-check.cjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.56.0"
+  }
+}

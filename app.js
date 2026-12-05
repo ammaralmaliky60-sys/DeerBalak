@@ -23,6 +23,9 @@
     let database = null;
     let busy = false;
     let flashTimer;
+    let channel = null;
+    let renderedHistory = null;
+    let historyLimit = 20;
 
     function latinDigits(value) {
       return String(value)
@@ -86,7 +89,15 @@
           }
         };
 
-        request.onsuccess = () => resolve(request.result);
+        request.onsuccess = () => {
+          const db = request.result;
+          db.onversionchange = () => {
+            db.close();
+            database = null;
+            flash("تم تحديث التخزين في تبويب آخر. أعد تحميل الصفحة.");
+          };
+          resolve(db);
+        };
         request.onerror = () => reject(request.error);
         request.onblocked = () =>
           reject(new Error("أغلق النسخ الأخرى من التطبيق ثم حاول مجدداً"));
@@ -105,13 +116,27 @@
       });
     }
 
-    function writeState(next) {
+    function writeState(update) {
       return new Promise((resolve, reject) => {
         const tx = database.transaction(DB_STORE, "readwrite");
-        tx.objectStore(DB_STORE).put({ id: "main", data: next });
-        tx.oncomplete = resolve;
+        const store = tx.objectStore(DB_STORE);
+        const request = store.get("main");
+        let result;
+        let failure;
+        request.onsuccess = () => {
+          try {
+            const previous = validateBackup(request.result?.data ?? { budget: 0, items: [], history: [] });
+            const next = update(previous);
+            result = { previous, next };
+            store.put({ id: "main", data: next });
+          } catch (error) {
+            failure = error;
+            tx.abort();
+          }
+        };
+        tx.oncomplete = () => resolve(result);
         tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error);
+        tx.onabort = () => reject(failure || tx.error);
       });
     }
 
@@ -135,7 +160,7 @@
     function parseItem(name, price, quantity) {
       const cleanedName = String(name).trim().replace(/\s+/g, " ");
       const unitPrice = parseMoney(price);
-      const quantityText = latinDigits(quantity).trim();
+      const quantityText = latinDigits(quantity).trim().replace("٫", ".").replace(",", ".");
 
       if (!cleanedName || cleanedName.length > 100) {
         throw new Error("أدخل اسم مادة صحيحاً.");
@@ -178,23 +203,63 @@
       flashTimer = setTimeout(() => { notice.textContent = ""; }, 4500);
     }
 
-    async function commit(next, { warn = true } = {}) {
-      if (busy || !database) return false;
+    function formError(form, message) {
+      byId(form + "-error").textContent = message;
+    }
+
+    function confirmAction(message) {
+      const dialog = byId("confirm-dialog");
+      if (dialog.open) return Promise.resolve(false);
+      byId("confirm-message").textContent = message;
+      dialog.returnValue = "cancel";
+      dialog.showModal();
+      return new Promise(resolve => {
+        dialog.addEventListener("close", () => resolve(dialog.returnValue === "confirm"), { once: true });
+      });
+    }
+
+    async function refreshState() {
+      if (busy || !database) return;
+      try {
+        const saved = await readState();
+        if (busy || !saved) return;
+        state = validateBackup(saved);
+        render();
+        if (document.activeElement !== byId("budget-input")) {
+          byId("budget-input").value = state.budget ? numberFormat.format(state.budget) : "";
+        }
+      } catch (error) {
+        flash("تعذرت مزامنة البيانات. أعد تحميل الصفحة.");
+      }
+    }
+
+    async function commit(update, { warn = true } = {}) {
+      if (busy || !database) {
+        flash("انتظر اكتمال الحفظ ثم حاول مجدداً.");
+        return false;
+      }
 
       busy = true;
+      document.body.setAttribute("aria-busy", "true");
+      document.querySelectorAll("form button[type=submit], #finish-round, #import-data").forEach(control => { control.disabled = true; });
 
       try {
-        await writeState(next);
+        const { previous, next } = await writeState(update);
         state = next;
         render();
-        if (warn && state.budget > 0 && spentTotal() > state.budget) warning();
+        channel?.postMessage("changed");
+        const wasOver = previous.budget > 0 && spentTotal(previous.items) > previous.budget;
+        if (warn && !wasOver && state.budget > 0 && spentTotal() > state.budget) warning();
         return true;
       } catch (error) {
         console.error(error);
-        alert("تعذر حفظ البيانات. لم نطبّق التغيير حتى لا تضيع المعلومات.");
+        flash(error.message || "تعذر حفظ البيانات. حاول مجدداً.");
         return false;
       } finally {
         busy = false;
+        document.body.removeAttribute("aria-busy");
+        document.querySelectorAll("form button[type=submit], #import-data").forEach(control => { control.disabled = !database; });
+        byId("finish-round").disabled = !state.items.length || !database;
       }
     }
 
@@ -217,7 +282,9 @@
       byId("total-budget").textContent = numberFormat.format(state.budget);
       byId("total-spent").textContent = numberFormat.format(spent);
       const amount = byId("remaining");
-      amount.textContent = numberFormat.format(remaining);
+      amount.textContent = numberFormat.format(Math.abs(remaining));
+      byId("balance-title").textContent = remaining < 0 ? "تجاوزت الميزانية بمقدار" : "المتبقي من الميزانية";
+      byId("mobile-balance").textContent = `${remaining < 0 ? "التجاوز" : "المتبقي"} ${money(Math.abs(remaining))}`;
       amount.classList.toggle("long-amount", amount.textContent.length > 9);
       byId("budget-percent").textContent = formatBudgetPercent(percent);
 
@@ -284,11 +351,14 @@
     }
 
     function renderHistory() {
+      const historyKey = JSON.stringify(state.history);
+      if (renderedHistory === historyKey) return;
+      renderedHistory = historyKey;
       const list = byId("history-list");
       list.replaceChildren();
       byId("history-empty").hidden = state.history.length > 0;
 
-      for (const round of state.history) {
+      for (const [index, round] of state.history.slice(0, historyLimit).entries()) {
         const details = document.createElement("details");
         const heading = document.createElement("summary");
         const date = new Date(round.closedAt);
@@ -296,7 +366,7 @@
         heading.textContent =
           `${Number.isNaN(date.getTime())
             ? "جولة سابقة"
-            : date.toLocaleString("ar-IQ")} — ${money(round.spent)}`;
+            : date.toLocaleString("ar-IQ-u-nu-latn")} — ${money(round.spent)}`;
 
         const meta = document.createElement("p");
         meta.className = "history-meta";
@@ -317,7 +387,21 @@
         }
 
         details.append(heading, meta, ul);
+        details.append(button("حذف الجولة", "btn-danger", async () => {
+          if (busy || !await confirmAction("هل تريد حذف هذه الجولة من السجل؟")) return;
+          if (await commit(current => {
+            if (JSON.stringify(current.history[index]) !== JSON.stringify(round)) throw new Error("تغيّر السجل في تبويب آخر. راجعه وأعد المحاولة.");
+            return { ...current, history: current.history.filter((_, position) => position !== index) };
+          }, { warn: false })) flash("تم حذف الجولة");
+        }));
         list.append(details);
+      }
+      if (state.history.length > historyLimit) {
+        list.append(button("عرض جولات أقدم", "btn-secondary", () => {
+          historyLimit += 20;
+          renderedHistory = null;
+          renderHistory();
+        }));
       }
     }
 
@@ -342,7 +426,7 @@
       if (typeof dialog.showModal === "function") {
         if (!dialog.open) dialog.showModal();
       } else {
-        alert(message);
+        flash(message);
       }
 
       navigator.vibrate?.([160, 80, 160]);
@@ -350,15 +434,16 @@
 
     byId("budget-form").addEventListener("submit", async event => {
       event.preventDefault();
+      formError("budget", "");
 
       const budget = parseMoney(byId("budget-input").value);
 
       if (!Number.isSafeInteger(budget) ||
           budget <= 0 || budget > 1000000000000) {
-        return alert("أدخل ميزانية صحيحة بالدينار العراقي.");
+        return formError("budget", "أدخل ميزانية صحيحة بالدينار العراقي.");
       }
 
-      if (await commit({ ...state, budget })) {
+      if (await commit(current => ({ ...current, budget }))) {
         byId("budget-input").value = numberFormat.format(budget);
         flash("تم حفظ الميزانية بنجاح");
       }
@@ -366,10 +451,11 @@
 
     byId("item-form").addEventListener("submit", async event => {
       event.preventDefault();
+      formError("item", "");
       if (busy) return;
 
       if (state.budget <= 0) {
-        return alert("حدّد الميزانية أولاً.");
+        return formError("item", "حدّد الميزانية أولاً.");
       }
 
       try {
@@ -379,23 +465,16 @@
           byId("item-quantity").value
         );
 
-        if (state.items.some(
-          x => normName(x.name) === normName(item.name)
-        )) {
-          return alert(
-            "هذه المادة موجودة مسبقاً. استخدم تعديل لتغيير الكمية."
-          );
-        }
-
         if (state.items.length >= MAX_ITEMS) {
-          return alert("وصلت إلى الحد الأقصى لمواد الجولة.");
+          return formError("item", "وصلت إلى الحد الأقصى لمواد الجولة.");
         }
 
         item.id = newId();
 
-        if (await commit({
-          ...state,
-          items: [...state.items, item]
+        if (await commit(current => {
+          if (current.budget <= 0) throw new Error("حدّد الميزانية أولاً.");
+          if (current.items.length >= MAX_ITEMS) throw new Error("وصلت إلى الحد الأقصى لمواد الجولة.");
+          return { ...current, items: [...current.items, item] };
         })) {
           byId("item-form").reset();
           flash("تمت إضافة المادة وحفظها");
@@ -403,16 +482,18 @@
 
         }
       } catch (error) {
-        alert(error.message);
+        formError("item", error.message);
       }
     });
 
     let editingId = null;
+    let editingSnapshot = null;
     function editItem(id) {
       if (busy) return;
       const item = state.items.find(x => x.id === id);
       if (!item) return;
       editingId = id;
+      editingSnapshot = JSON.stringify(item);
       byId("edit-name").value = item.name;
       byId("edit-price").value = numberFormat.format(item.price);
       byId("edit-quantity").value = item.quantityMilli / 1000;
@@ -425,47 +506,52 @@
       if (busy) return;
       try {
         const edited = { ...parseItem(byId("edit-name").value, byId("edit-price").value, byId("edit-quantity").value), id: editingId };
-        if (state.items.some(x => x.id !== editingId && normName(x.name) === normName(edited.name))) throw new Error("توجد مادة أخرى بهذا الاسم.");
-        if (await commit({ ...state, items: state.items.map(x => x.id === editingId ? edited : x) }, { warn: false })) {
+        if (await commit(current => {
+          const item = current.items.find(x => x.id === editingId);
+          if (JSON.stringify(item) !== editingSnapshot) throw new Error("تغيّرت المادة في تبويب آخر. أغلق النافذة وافتحها مجدداً.");
+          return { ...current, items: current.items.map(x => x.id === editingId ? edited : x) };
+        })) {
           byId("edit-dialog").close();
           flash("تم حفظ التعديل");
-          warning();
         }
       } catch (error) { byId("edit-error").textContent = error.message; }
     });
 
     async function deleteItem(id) {
-      if (!confirm("هل تريد حذف هذه المادة؟")) return;
+      if (busy || !await confirmAction("هل تريد حذف هذه المادة؟")) return;
 
-      if (await commit({
-        ...state,
-        items: state.items.filter(x => x.id !== id)
-      }, { warn: false })) {
+      if (await commit(current => ({
+        ...current,
+        items: current.items.filter(x => x.id !== id)
+      }), { warn: false })) {
         flash("تم حذف المادة");
       }
     }
 
     byId("finish-round").addEventListener("click", async () => {
+      const snapshot = JSON.stringify({ budget: state.budget, items: state.items });
       if (!state.items.length || busy ||
-          !confirm("هل تريد إنهاء الجولة وحفظها في السجل؟")) {
+          !await confirmAction("هل تريد إنهاء الجولة وحفظها في السجل؟")) {
         return;
       }
 
-      const round = {
+      if (await commit(current => {
+        if (JSON.stringify({ budget: current.budget, items: current.items }) !== snapshot) throw new Error("تغيّرت الجولة في تبويب آخر. راجع السلة قبل إنهائها.");
+        const round = {
         id: newId(),
         closedAt: new Date().toISOString(),
-        budget: state.budget,
-        spent: spentTotal(),
-        items: state.items.map(x => ({ ...x }))
+        budget: current.budget,
+        spent: spentTotal(current.items),
+        items: current.items.map(x => ({ ...x }))
       };
 
-      if (await commit({
-        ...state,
-        budget: 0,
+      return {
+        ...current,
         items: [],
-        history: [round, ...state.history]
+        history: [round, ...current.history]
+      };
       })) {
-        byId("budget-input").value = "";
+        byId("budget-input").value = numberFormat.format(state.budget);
         flash("تم حفظ الجولة في السجل");
       }
     });
@@ -502,7 +588,8 @@
           !Array.isArray(x.items) ||
           !Array.isArray(x.history) ||
           x.items.length > MAX_ITEMS ||
-          !x.items.every(validItem)) {
+          !x.items.every(validItem) ||
+          new Set(x.items.map(item => item.id)).size !== x.items.length) {
         throw new Error("ملف النسخة الاحتياطية غير صالح.");
       }
 
@@ -513,7 +600,8 @@
             typeof round.closedAt !== "string" ||
             !Array.isArray(round.items) ||
             round.items.length > MAX_ITEMS ||
-            !round.items.every(validItem)) {
+            !round.items.every(validItem) ||
+            new Set(round.items.map(item => item.id)).size !== round.items.length) {
           throw new Error("سجل الجولات في الملف غير صالح.");
         }
       }
@@ -525,13 +613,15 @@
       };
     }
 
-    byId("export-data").addEventListener("click", () => {
+    byId("export-data").addEventListener("click", async () => {
       if (!database) return;
+      const saved = await readState().catch(() => null);
+      if (!saved) return flash("تعذر قراءة أحدث بيانات النسخة. حاول مجدداً.");
 
       const payload = {
         version: 1,
         exportedAt: new Date().toISOString(),
-        data: state
+        data: validateBackup(saved)
       };
 
       const blob = new Blob(
@@ -549,6 +639,8 @@
       document.body.append(link);
       link.click();
       link.remove();
+      try { localStorage.setItem("deerbalak-backup-at", String(Date.now())); } catch {}
+      byId("backup-reminder").hidden = true;
 
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
@@ -566,13 +658,17 @@
           JSON.parse(await file.text())
         );
 
-        if (!confirm(
+        const snapshot = JSON.stringify(state);
+        if (!await confirmAction(
           `ستُستبدل السلة والميزانية والسجل الحالي بالكامل. النسخة المختارة تحتوي على ${imported.items.length} مادة و${imported.history.length} جولة. نزّل نسخة من بياناتك الحالية أولاً إذا أردت الاحتفاظ بها. هل تريد الاستبدال؟`
         )) {
           return;
         }
 
-        if (await commit(imported)) {
+        if (await commit(current => {
+          if (JSON.stringify(current) !== snapshot) throw new Error("تغيّرت البيانات في تبويب آخر. راجعها وأعد الاستيراد.");
+          return imported;
+        })) {
           byId("budget-input").value = imported.budget
             ? numberFormat.format(imported.budget)
             : "";
@@ -580,7 +676,7 @@
           flash("تم استيراد النسخة الاحتياطية");
         }
       } catch (error) {
-        alert(error.message || "تعذر قراءة الملف.");
+        flash(error.message || "تعذر قراءة الملف.");
       } finally {
         event.target.value = "";
       }
@@ -600,6 +696,21 @@
       }
       window.addEventListener("hashchange", updateNavigation);
       updateNavigation();
+      let navigationFrame = null;
+      window.addEventListener("scroll", () => {
+        if (navigationFrame) return;
+        navigationFrame = requestAnimationFrame(() => {
+          navigationFrame = null;
+          let current = "#round";
+          for (const id of ["add-item", "cart", "history", "backup"]) {
+            if (byId(id).getBoundingClientRect().top <= 150) current = "#" + id;
+          }
+          for (const link of links) {
+            if (link.hash === current) link.setAttribute("aria-current", "location");
+            else link.removeAttribute("aria-current");
+          }
+        });
+      }, { passive: true });
 
       const controls = [
         byId("budget-form").querySelector("button"),
@@ -624,6 +735,37 @@
           : "";
 
         render();
+
+        if ("BroadcastChannel" in window) {
+          channel = new BroadcastChannel("deerbalak-state");
+          channel.onmessage = refreshState;
+        }
+        window.addEventListener("focus", refreshState);
+        document.addEventListener("visibilitychange", () => {
+          if (!document.hidden) refreshState();
+        });
+        byId("protect-storage").addEventListener("click", async () => {
+          try {
+            const granted = await navigator.storage?.persist?.();
+            byId("storage-status").textContent = granted
+              ? "سمح المتصفح بالتخزين الدائم. احتفظ بنسخة احتياطية أيضاً."
+              : "يحدد المتصفح مدة الاحتفاظ بالبيانات. احتفظ بنسخة احتياطية.";
+          } catch {
+            byId("storage-status").textContent = "التخزين الدائم غير متاح. احتفظ بنسخة احتياطية.";
+          }
+        });
+        try {
+          byId("backup-reminder").hidden = Date.now() - Number(localStorage.getItem("deerbalak-backup-at") || 0) < 7 * 86400000;
+        } catch { byId("backup-reminder").hidden = false; }
+
+        if ("serviceWorker" in navigator) {
+          navigator.serviceWorker.register("sw.js").catch(() => {
+            byId("offline-status").textContent = "تعذر تجهيز العمل دون إنترنت. أعد فتح التطبيق عند توفر اتصال.";
+          });
+          navigator.serviceWorker.ready.then(() => {
+            byId("offline-status").textContent = "التطبيق جاهز للعمل دون إنترنت على هذا الجهاز.";
+          });
+        }
 
         controls.forEach(c => c.disabled = false);
         byId("finish-round").disabled = state.items.length === 0;

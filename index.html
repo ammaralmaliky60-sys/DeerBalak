@@ -5,6 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f7f5f1">
   <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta property="og:title" content="دير بالك | ميزانية التسوق">
+  <meta property="og:description" content="تابع مشترياتك واعرف المتبقي من ميزانيتك بالدينار العراقي.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://ammaralmaliky60-sys.github.io/DeerBalak/">
+  <meta property="og:image" content="https://ammaralmaliky60-sys.github.io/DeerBalak/assets/shopping-basket.webp">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="assets/app-icon.png">
+  <link rel="preload" href="assets/cairo-arabic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/material-symbols.woff2" as="font" type="font/woff2" crossorigin>
   <meta name="description" content="تابع مشترياتك وميزانيتك بالدينار العراقي مع دير بالك.">
   <title>دير بالك | ميزانية التسوق</title>
   <link rel="icon" href="assets/brand-mark.png" type="image/png" sizes="96x96">
@@ -12,7 +22,7 @@
   <script src="app.js" defer></script>
 </head>
 
-<body id="round">
+<body>
   <a class="skip-link" href="#main-content">انتقل إلى المحتوى</a>
   <header class="site-header">
     <div class="container header-inner">
@@ -35,7 +45,9 @@
     </div>
   </header>
 
+  <div class="mobile-balance" id="mobile-balance"></div>
   <main class="container" id="main-content" tabindex="-1">
+    <div id="round"></div>
     <div class="page-heading">
       <h1>جولة التسوق</h1>
       <p>تابع مشترياتك واعرف المتبقي من ميزانيتك.</p>
@@ -71,7 +83,7 @@
           <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="نسبة المصروف من الميزانية">
             <div id="budget-progress"></div>
           </div>
-          <p class="budget-status" id="budget-status" role="status">جارٍ تحميل بياناتك…</p>
+          <p class="budget-status" id="budget-status">جارٍ تحميل بياناتك…</p>
         </div>
       </section>
 
@@ -85,10 +97,11 @@
             <label for="budget-input">المبلغ بالدينار العراقي</label>
             <div class="money-field">
               <input class="money-input" id="budget-input" type="text" inputmode="numeric"
-                     autocomplete="off" placeholder="100,000" required>
+                     autocomplete="off" placeholder="مثلاً 100,000" aria-describedby="budget-error" required>
               <span class="input-unit" aria-hidden="true">د.ع</span>
             </div>
           </div>
+          <p class="form-error" id="budget-error"></p>
           <button class="btn btn-lime full" type="submit">
             <span class="icon" aria-hidden="true">check</span>
             حفظ الميزانية
@@ -107,25 +120,27 @@
         <form class="item-form" id="item-form">
           <div class="field">
             <label for="item-name">اسم المادة</label>
-            <input id="item-name" type="text" maxlength="100" placeholder="مثلاً حليب" required>
+            <input id="item-name" type="text" maxlength="100" placeholder="مثلاً حليب" aria-describedby="item-error" required>
           </div>
           <div class="item-fields">
             <div class="field">
               <label for="item-price">سعر الوحدة (د.ع)</label>
               <input class="money-input" id="item-price" type="text" inputmode="numeric"
-                     autocomplete="off" placeholder="2,500" required>
+                     autocomplete="off" placeholder="مثلاً 2,500" required>
             </div>
             <div class="field">
               <label for="item-quantity">الكمية</label>
-              <input id="item-quantity" type="number" inputmode="decimal" min="0.001" max="1000"
-                     step="any" value="1" aria-describedby="quantity-hint" required>
+              <input id="item-quantity" type="text" inputmode="decimal" autocomplete="off"
+                     value="1" aria-describedby="quantity-hint item-error" required>
             </div>
           </div>
           <small class="field-hint" id="quantity-hint">الكمية عدد قطع أو وزن بالكيلوغرام. مثال <bdi>0.5</bdi> لنصف كيلو.</small>
+          <p class="form-error" id="item-error"></p>
           <button class="btn btn-primary full" type="submit">
             <span class="icon" aria-hidden="true">add</span>
             إضافة إلى السلة
           </button>
+          <p id="flash" role="status"></p>
         </form>
       </section>
 
@@ -138,9 +153,9 @@
         <div class="empty cart-empty" id="cart-empty">
           <span class="empty-icon" aria-hidden="true"><span class="icon">shopping_basket</span></span>
           <strong>سلتك فارغة</strong>
-          <p>ستظهر هنا المواد التي تضيفها خلال الجولة.</p>
+          <p>أضف مادة لتظهر هنا ويتفعّل زر إنهاء الجولة.</p>
         </div>
-        <ul class="item-list" id="cart-list" aria-live="polite"></ul>
+        <ul class="item-list" id="cart-list"></ul>
         <button class="btn btn-secondary full finish-button" type="button" id="finish-round" disabled>
           <span class="icon" aria-hidden="true">check</span>
           إنهاء جولة التسوق
@@ -164,6 +179,10 @@
           <h2 id="backup-title">النسخ الاحتياطي</h2>
         </div>
         <p class="backup-note">تُحفظ بياناتك في هذا المتصفح. نزّل نسخة لاستعادتها إذا مسحت بيانات المتصفح أو غيّرت الجهاز.</p>
+        <p class="backup-note" id="backup-reminder">حان وقت الاحتفاظ بنسخة احتياطية. نزّل نسخة كل أسبوع وبعد الجولات المهمة.</p>
+        <button class="btn btn-secondary" id="protect-storage" type="button">طلب التخزين الدائم</button>
+        <p class="backup-note" id="storage-status"></p>
+        <p class="backup-note" id="offline-status"></p>
         <div class="backup-actions">
           <button class="btn btn-secondary" type="button" id="export-data">
             <span class="icon" aria-hidden="true">download</span>
@@ -180,8 +199,6 @@
       </section>
     </div>
   </main>
-
-  <p id="flash" role="status"></p>
 
   <dialog id="warning-dialog" aria-labelledby="warning-title" aria-describedby="warning-message">
     <div class="warning-emblem" aria-hidden="true"><span class="icon">warning</span></div>
@@ -201,17 +218,25 @@
       </div>
       <div class="field">
         <label for="edit-price">سعر الوحدة بالدينار العراقي</label>
-        <input class="money-input" id="edit-price" inputmode="numeric" required>
+        <input class="money-input" id="edit-price" type="text" autocomplete="off" inputmode="numeric" required>
       </div>
       <div class="field">
         <label for="edit-quantity">الكمية</label>
-        <input id="edit-quantity" type="number" inputmode="decimal" min="0.001" max="1000" step="0.001" required>
+        <input id="edit-quantity" type="text" inputmode="decimal" autocomplete="off" required>
       </div>
       <p id="edit-error" class="form-error" role="alert"></p>
       <div class="edit-actions">
         <button class="btn btn-primary" type="submit">حفظ التعديل</button>
         <button class="btn btn-secondary" type="button" id="cancel-edit">إلغاء</button>
       </div>
+    </form>
+  </dialog>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <h2 id="confirm-title">تأكيد العملية</h2>
+    <p id="confirm-message"></p>
+    <form method="dialog" class="edit-actions">
+      <button class="btn btn-secondary" value="cancel" autofocus>إلغاء</button>
+      <button class="btn btn-primary" value="confirm">تأكيد</button>
     </form>
   </dialog>
 </body>
